@@ -1,0 +1,20 @@
+# Secrets — never commit these
+.env
+
+# Output data — recordings and analysis results
+output/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+env/
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,60 +1,137 @@
-# Capture radio streaming in mp3 files.
-# Author: Upasana Pandey
-import time
-import requests
-from datetime import datetime
+"""
+Radio_stream_capture.py — Capture a live radio stream and run the full analysis pipeline.
+Author: Upasana Pandey
+
+Usage:
+    python Radio_stream_capture.py --station NPR_24hr_Washington --minutes 2
+    python Radio_stream_capture.py --station BBC_WorldService --minutes 5 --output ./output
+"""
+
+import argparse
 import os
+import time
+from datetime import datetime
+
+import requests
+
+from config import get_stream_url, list_stations, STATIONS
+from Mp3_to_wav_conversion import mp3_to_wav
+from speech_recognition_module import speech_to_text
+from spectrogram_analysis import spectrogram
+from Geo_location import geo_location
 
 
-def RadioCapture(stream_url, directory, minutes):
+def timestamp() -> str:
+    """Return a filesystem-safe timestamp string."""
+    return datetime.now().strftime("ymd_%Y_%m_%d_hms_%H_%M_%S")
 
-  '''
-  Function to capture radio streaming in real time
 
-  '''
-    r = requests.get(stream_url, stream=True)
-    now = datetime.now()
-    cur = now.strftime("ymd_%Y_%m_%d_hms_%H_%M_%S")
-    cur1 = str(cur)
-    file = directory+'_'+cur1
-    with open(file+'.mp3', 'wb') as f:
-        start_time = time.time()
-        print("Record the radio streaming......")
-        for block in r.iter_content(1024):
+def ensure_dir(path: str) -> str:
+    """Create directory if it doesn't exist and return the path."""
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def capture_stream(station_key: str, output_dir: str, minutes: float) -> str:
+    """
+    Capture a radio stream for `minutes` minutes.
+    Returns the path to the saved MP3 file.
+    """
+    stream_url = get_stream_url(station_key)
+    station_info = STATIONS[station_key]
+
+    mp3_dir = ensure_dir(os.path.join(output_dir, "mp3_files"))
+    ts = timestamp()
+    mp3_path = os.path.join(mp3_dir, f"{station_key}_{ts}.mp3")
+
+    print(f"\n[1/5] Recording: {station_info['description']}")
+    print(f"      Stream URL : {stream_url}")
+    print(f"      Duration   : {minutes} minute(s)")
+    print(f"      Output     : {mp3_path}")
+
+    response = requests.get(stream_url, stream=True, timeout=30)
+    response.raise_for_status()
+
+    start = time.time()
+    with open(mp3_path, "wb") as f:
+        for block in response.iter_content(chunk_size=1024):
             f.write(block)
-            time_diff = time.time()-start_time
-            time_elapse = time_diff/60
-            # print(time_elapse) #for Testing the recording
-            if(time_elapse >= minutes):
+            if (time.time() - start) / 60 >= minutes:
                 break
-    f.close()
-    if not os.path.exists('./WNYC_AM_820/wav_files/'):
-        os.makedirs('./WNYC_AM_820/wav_files/')
-    print("Converting from MP3 to wav format")
-    mp3towav(file+'.mp3', './WNYC_AM_820/wav_files/WNYC_AM_820_'+cur1)
 
-    if not os.path.exists('./WNYC_AM_820/speech_to_text_output/'):
-        os.makedirs('./WNYC_AM_820/speech_to_text_output/')
-    print("Speech recognition")
-    speech_to_text3('./WNYC_AM_820/wav_files/WNYC_AM_820_'+cur1+'.wav',
-                    "./WNYC_AM_820/speech_to_text_output/speech_to_text_output_"+cur1)
+    print(f"      ✓ Saved {os.path.getsize(mp3_path) // 1024} KB")
+    return mp3_path
 
-    if not os.path.exists('./WNYC_AM_820/wav_files/spectrogram/'):
-        os.makedirs('./WNYC_AM_820/wav_files/spectrogram/')
-    print("Spectogram analysis")
-    spectrogram('./WNYC_AM_820/wav_files/WNYC_AM_820_'+cur1+'.wav',
-                './WNYC_AM_820/wav_files/spectrogram/spectrogram_'+cur1)
 
-    if not os.path.exists('./WNYC_AM_820/Geo_location/'):
-        os.makedirs('./WNYC_AM_820/Geo_location/')
-    print("Finding geo location data")
-    geo_location('http://radio.garden/listen/wnyc-am-820/xdwC-TvT',
-                 './WNYC_AM_820/Geo_location/')
+def run_pipeline(station_key: str, output_dir: str, minutes: float) -> None:
+    """Run the full capture → convert → transcribe → analyse pipeline."""
+    station_dir = ensure_dir(os.path.join(output_dir, station_key))
+
+    # 1. Capture
+    mp3_path = capture_stream(station_key, station_dir, minutes)
+    ts = os.path.splitext(os.path.basename(mp3_path))[0].split("_", 1)[1]
+
+    # 2. Convert MP3 → WAV
+    print("\n[2/5] Converting MP3 → WAV …")
+    wav_dir = ensure_dir(os.path.join(station_dir, "wav_files"))
+    wav_path = os.path.join(wav_dir, f"{station_key}_{ts}.wav")
+    mp3_to_wav(mp3_path, wav_path)
+    print(f"      ✓ {wav_path}")
+
+    # 3. Speech-to-text
+    print("\n[3/5] Running speech recognition …")
+    text_dir = ensure_dir(os.path.join(station_dir, "transcripts"))
+    text_path = os.path.join(text_dir, f"transcript_{ts}.txt")
+    speech_to_text(wav_path, text_path)
+    print(f"      ✓ {text_path}")
+
+    # 4. Spectrogram
+    print("\n[4/5] Generating spectrogram …")
+    spec_dir = ensure_dir(os.path.join(station_dir, "spectrograms"))
+    spec_path = os.path.join(spec_dir, f"spectrogram_{ts}")
+    spectrogram(wav_path, spec_path)
+    print(f"      ✓ {spec_path}.png")
+
+    # 5. Geo-location
+    print("\n[5/5] Fetching geo-location data …")
+    geo_dir = ensure_dir(os.path.join(station_dir, "geo_location"))
+    garden_url = STATIONS[station_key]["garden_url"]
+    geo_location(garden_url, geo_dir)
+    print(f"      ✓ Saved to {geo_dir}")
+
+    print(f"\n✅ Pipeline complete. All output in: {station_dir}\n")
 
 
 if __name__ == "__main__":
-    streaming_url = 'https://am820.wnyc.org/wnycam-web?listening-from-radio-garden=1614158564622'
-    if not os.path.exists('./WNYC_AM_820/mp3_files/'):
-        os.makedirs('./WNYC_AM_820/mp3_files/')
-    for i in range(0, 10):
-        RadioCapture(streaming_url, './WNYC_AM_820/mp3_files/WNYC_AM_820_', i)
+    parser = argparse.ArgumentParser(
+        description="Capture and analyse a Radio Garden stream."
+    )
+    parser.add_argument(
+        "--station",
+        type=str,
+        default="NPR_24hr_Washington",
+        help="Station key from config.py (use --list to see all options)",
+    )
+    parser.add_argument(
+        "--minutes",
+        type=float,
+        default=2.0,
+        help="Duration to record in minutes (default: 2)",
+    )
+    parser.add_argument(
+        "--output",
+        type=str,
+        default="./output",
+        help="Root output directory (default: ./output)",
+    )
+    parser.add_argument(
+        "--list",
+        action="store_true",
+        help="List all available stations and exit",
+    )
+    args = parser.parse_args()
+
+    if args.list:
+        list_stations()
+    else:
+        run_pipeline(args.station, args.output, args.minutes)
