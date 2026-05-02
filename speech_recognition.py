@@ -1,75 +1,89 @@
-# Speech to text conversion using Microsoft Azure streaming API
-# Author : Upasana Pandey
-import azure.cognitiveservices.speech as speechsdk
-import time
-import datetime
+"""
+speech_recognition_module.py — Speech-to-text using Microsoft Azure Cognitive Services.
+
+Requires environment variables (set in .env):
+    AZURE_SPEECH_KEY    — Your Azure subscription key
+    AZURE_SPEECH_REGION — Azure region, e.g. "eastus"
+
+After transcription the text file is passed to the NLP pipeline (POS tagging,
+word cloud, histogram).
+"""
+
 import os
+import time
+
+import azure.cognitiveservices.speech as speechsdk
+
+from config import AZURE_SPEECH_KEY, AZURE_SPEECH_REGION
+from Pos_tagging import pos_tagging
 
 
-def speech_to_text3(audio_filename, directory):
-    '''
-    Function to perform for speech to text conversion
-    '''
+def speech_to_text(wav_path: str, output_txt_path: str) -> str:
+    """
+    Transcribe a WAV file to text using Azure Cognitive Services.
 
-    # Creates an instance of a speech config with specified subscription key and service region.
-    speech_key, service_region = "a439956a58f5428c8f136179b5085e6d", "eastus"
+    Args:
+        wav_path        : Path to the source .wav audio file.
+        output_txt_path : Path where the transcript .txt will be saved
+                          (without extension — .txt is appended automatically).
+
+    Returns:
+        The full transcript as a string.
+    """
+    if not AZURE_SPEECH_KEY:
+        raise EnvironmentError(
+            "AZURE_SPEECH_KEY is not set. "
+            "Add it to your .env file or environment variables."
+        )
+
     speech_config = speechsdk.SpeechConfig(
-        subscription=speech_key, region=service_region)
-
-    # Creates an audio configuration that points to an audio file.
-    #audio_filename = "./WNYC AM 820 FM/wav files/WNYC AM 820 FM_ymd_2021_02_24_hms_16_19_38.wav"
-    audio_input = speechsdk.audio.AudioConfig(filename=audio_filename)
-
-    # Creates a recognizer with the given settings
+        subscription=AZURE_SPEECH_KEY,
+        region=AZURE_SPEECH_REGION,
+    )
     speech_config.speech_recognition_language = "en-US"
     speech_config.request_word_level_timestamps()
     speech_config.enable_dictation()
     speech_config.output_format = speechsdk.OutputFormat(1)
 
-    speech_recognizer = speechsdk.SpeechRecognizer(
-        speech_config=speech_config, audio_config=audio_input)
+    audio_input = speechsdk.audio.AudioConfig(filename=wav_path)
+    recognizer = speechsdk.SpeechRecognizer(
+        speech_config=speech_config, audio_config=audio_input
+    )
 
-    #result = speech_recognizer.recognize_once()
-    all_results = []
-
-    def handle_final_result(evt):
-        all_results.append(evt.result.text)
-
+    results: list[str] = []
     done = False
 
-    def stop_cb(evt):
-        print('CLOSING on {}'.format(evt))
-        speech_recognizer.stop_continuous_recognition()
+    def on_recognized(evt):
+        if evt.result.reason == speechsdk.ResultReason.RecognizedSpeech:
+            results.append(evt.result.text)
+
+    def on_stop(evt):
         nonlocal done
+        print(f"      Session ended: {evt}")
+        recognizer.stop_continuous_recognition()
         done = True
 
-    # Appends the recognized text to the all_results variable.
-    speech_recognizer.recognized.connect(handle_final_result)
+    recognizer.recognized.connect(on_recognized)
+    recognizer.recognizing.connect(lambda e: print(f"      Recognizing: {e.result.text}"))
+    recognizer.session_stopped.connect(on_stop)
+    recognizer.canceled.connect(on_stop)
 
-    # Connect callbacks to the events fired by the speech recognizer & displays the info/status
-    speech_recognizer.recognizing.connect(
-        lambda evt: print('RECOGNIZING: {}'.format(evt)))
-    speech_recognizer.recognized.connect(
-        lambda evt: print('RECOGNIZED: {}'.format(evt)))
-    speech_recognizer.session_started.connect(
-        lambda evt: print('SESSION STARTED: {}'.format(evt)))
-    speech_recognizer.session_stopped.connect(
-        lambda evt: print('SESSION STOPPED {}'.format(evt)))
-    speech_recognizer.canceled.connect(
-        lambda evt: print('CANCELED {}'.format(evt)))
-    # stop continuous recognition on either session stopped or canceled events
-    speech_recognizer.session_stopped.connect(stop_cb)
-    speech_recognizer.canceled.connect(stop_cb)
-
-    speech_recognizer.start_continuous_recognition()
-
+    recognizer.start_continuous_recognition()
     while not done:
-        time.sleep(.5)
+        time.sleep(0.5)
 
-    print("Writing the result in a file")
-    separator = " "
-    with open(directory+".txt", 'w') as f:
-        f.write(separator.join(all_results))
-    f.close()
-    os.makedirs(directory+"/Pos/")
-    pos_tagging(directory+".txt", directory+"/Pos/")
+    transcript = " ".join(results)
+
+    # Ensure the output path ends with .txt
+    if not output_txt_path.endswith(".txt"):
+        output_txt_path += ".txt"
+
+    with open(output_txt_path, "w", encoding="utf-8") as f:
+        f.write(transcript)
+
+    # Run NLP pipeline on the transcript
+    pos_dir = os.path.join(os.path.dirname(output_txt_path), "pos_analysis")
+    os.makedirs(pos_dir, exist_ok=True)
+    pos_tagging(output_txt_path, pos_dir + os.sep)
+
+    return transcript

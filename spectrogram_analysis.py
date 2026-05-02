@@ -1,79 +1,65 @@
-# Function to create Spectrogram & waveform for a wav file
-# Author : Upasana Pandey
-# The frequencies of the audio or the pitch are identified with the brighter yellow columns present in the spectrum.
-import matplotlib.pyplot as plot
-from scipy.io import wavfile
+"""
+spectrogram_analysis.py — Generate waveform + spectrogram plots from a WAV file.
+
+The spectrogram shows frequency content over time.
+Brighter regions = higher energy at that frequency.
+Supports both mono (1-channel) and stereo (2-channel) WAV files.
+"""
+
 import wave
 
+import matplotlib.pyplot as plt
+import numpy as np
+from scipy.io import wavfile
 
-def spectrogram(file, directory):
-    '''
-    Function to perform spectrogram analysis
-    '''
 
-    obj = wave.open(file, 'r')
-    channels = obj.getnchannels()
-    Sample_width = obj.getsampwidth()
-    Frame_rate = obj.getframerate()
-    Number_of_frames = obj.getnframes()
-     parameters = obj.getparams()
-      obj.close()
+def spectrogram(wav_path: str, output_path: str) -> None:
+    """
+    Generate and save a waveform + spectrogram plot for a WAV file.
 
-       if(channels == 1):
+    Args:
+        wav_path    : Path to the source .wav file.
+        output_path : Destination path for the saved image (without extension).
+                      A .png file will be created at this path.
+    """
+    # Read WAV metadata
+    with wave.open(wav_path, "r") as obj:
+        channels = obj.getnchannels()
+        frame_rate = obj.getframerate()
+        n_frames = obj.getnframes()
 
-            # Read the wav file (mono)
+    print(f"      Channels  : {channels}")
+    print(f"      Frame rate: {frame_rate} Hz")
+    print(f"      Frames    : {n_frames}")
 
-            samplingFrequency, signalData = wavfile.read(file)
+    sampling_freq, signal_data = wavfile.read(wav_path)
 
-            # Plot the signal read from wav file
+    # For stereo, use the left channel for analysis
+    if channels == 2:
+        signal_data = signal_data[:, 0]
 
-            plot.subplot(211)  # nrows=2, ncols=1, plot_number=1
+    # Convert to float for plotting
+    signal_float = signal_data.astype(np.float32)
 
-            plot.title('Spectrogram of wav file')
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 8))
+    fig.suptitle(f"Audio Analysis — {wav_path.split('/')[-1]}", fontsize=14)
 
-            plot.plot(signalData)
+    # Waveform
+    time_axis = np.linspace(0, len(signal_float) / sampling_freq, num=len(signal_float))
+    ax1.plot(time_axis, signal_float, linewidth=0.5, color="steelblue")
+    ax1.set_title("Waveform")
+    ax1.set_xlabel("Time (seconds)")
+    ax1.set_ylabel("Amplitude")
+    ax1.grid(True, alpha=0.3)
 
-            plot.xlabel('Sample')
+    # Spectrogram
+    ax2.specgram(signal_float, Fs=sampling_freq, cmap="inferno")
+    ax2.set_title("Spectrogram")
+    ax2.set_xlabel("Time (seconds)")
+    ax2.set_ylabel("Frequency (Hz)")
 
-            plot.ylabel('Amplitude[dB]')
+    plt.tight_layout()
 
-            plot.subplot(212)  # nrows=2, ncols=1, plot_number=2
-
-            plot.specgram(signalData, Fs=samplingFrequency)
-
-            plot.xlabel('Time[sec]')
-
-            plot.ylabel('Frequency[Hz]')
-
-            plot.savefig(directory+'.png', bbox_inches='tight')
-
-            plot.show()
-
-        elif(channels == 2):
-            # Read the wav file (stereo)
-
-            samplingFrequency, signalData = wavfile.read(file)
-
-        # Plot the signal read from wav file
-
-            plot.subplot(211)
-
-            plot.title('Spectrogram of a wav file with piano music')
-
-            plot.plot(signalData[:, 1])
-
-            plot.xlabel('Sample')
-
-            plot.ylabel('Amplitude')
-
-            plot.subplot(212)
-
-            plot.specgram(signalData[:, 1], Fs=samplingFrequency)
-
-            plot.xlabel('Time')
-
-            plot.ylabel('Frequency')
-
-            plot.savefig(directory+'.png', bbox_inches='tight')
-
-            plot.show()
+    save_path = output_path if output_path.endswith(".png") else output_path + ".png"
+    plt.savefig(save_path, bbox_inches="tight", dpi=150)
+    plt.close(fig)

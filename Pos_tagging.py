@@ -1,46 +1,92 @@
-# Function for Data cleaning and Pos Tagging.
-# Author: Upasana Pandey
+"""
+Pos_tagging.py — Text cleaning, POS tagging, and NLP analysis pipeline.
+
+Reads a transcript text file, removes stopwords and digits,
+applies NLTK POS tagging, then saves:
+  - One .txt file per POS tag with words grouped by tag
+  - A histogram chart per tag (via Histogram_word_count.py)
+  - A word cloud per tag (via Word_cloud.py)
+"""
+
+import os
+import re
+import string
+
 import nltk
 from nltk import pos_tag, word_tokenize
-import matplotlib.pyplot as plt
 from nltk.corpus import stopwords
-from string import punctuation
-import re
-def pos_tagging(file, directory):
 
-'''
-Function to perform text cleaning and pos-tagging
-'''
-nltk.download('punkt')
- nltk.download('averaged_perceptron_tagger')
-  # nltk.download('stopwords')
-  stopwords1 = list(stopwords.words('english')) + list(punctuation) + ["'s"]
-   with open(file, 'r') as fr:
-        raw = fr.read()
-    raw = re.sub('\w*\d\w*', '', raw)
-    token = word_tokenize(raw)
-    # Removing stopwords
-    tokens_without_sw = [word for word in token if not word in stopwords1]
-    filtered_words = [
-        word for word in tokens_without_sw if word.lower() not in stopwords1]
-    filtered_words1 = [
-        word for word in filtered_words if not word.startswith("'")]
-    # print(tokens_without_sw)
-    # print(filtered_words)
-    word_tag = pos_tag(filtered_words1)
-    # print(word_tag)
-    for x, y in word_tag:
-        with open(directory+y+".txt", 'a') as f:
-            f.write(x+" ")
-        f.close()
-    y_tag = [(y) for (x, y) in word_tag if(y != '.' and y != ',')]
-    y_tag1 = list(dict.fromkeys(y_tag))
-    print(y_tag1)
-    os.makedirs(directory+"/histogram/")
-    os.makedirs(directory+"/wordcloud/")
-    for tag in y_tag1:
-        # print(tag)
-        histogram(directory+tag+".txt", directory+"/histogram/"+tag+"_hist")
-        wordcloud(directory+tag+".txt", directory +
-                  "/wordcloud/"+tag+"_wordcloud")
-    fr.close()
+from Histogram_word_count import histogram
+from Word_cloud import wordcloud
+
+# Download required NLTK data on first run
+nltk.download("punkt", quiet=True)
+nltk.download("punkt_tab", quiet=True)
+nltk.download("averaged_perceptron_tagger", quiet=True)
+nltk.download("averaged_perceptron_tagger_eng", quiet=True)
+nltk.download("stopwords", quiet=True)
+
+
+def pos_tagging(transcript_path: str, output_dir: str) -> None:
+    """
+    Perform POS tagging on a transcript and generate per-tag word lists,
+    histograms, and word clouds.
+
+    Args:
+        transcript_path : Path to the input .txt transcript file.
+        output_dir      : Directory where per-tag output files will be saved.
+                          Sub-folders 'histogram/' and 'wordcloud/' are created
+                          automatically inside this directory.
+    """
+    os.makedirs(output_dir, exist_ok=True)
+    hist_dir = os.path.join(output_dir, "histogram")
+    wc_dir = os.path.join(output_dir, "wordcloud")
+    os.makedirs(hist_dir, exist_ok=True)
+    os.makedirs(wc_dir, exist_ok=True)
+
+    stop_words = set(stopwords.words("english")) | set(string.punctuation) | {"'s", "n't"}
+
+    with open(transcript_path, "r", encoding="utf-8") as f:
+        raw = f.read()
+
+    # Remove tokens that contain digits
+    raw = re.sub(r"\w*\d\w*", "", raw)
+
+    tokens = word_tokenize(raw)
+
+    # Remove stopwords and punctuation
+    filtered = [
+        w for w in tokens
+        if w.lower() not in stop_words and not w.startswith("'")
+    ]
+
+    if not filtered:
+        print("      ⚠ No tokens remaining after filtering — skipping POS analysis.")
+        return
+
+    word_tag_pairs = pos_tag(filtered)
+
+    # Collect unique POS tags (ignore punctuation tags)
+    unique_tags = list(dict.fromkeys(
+        tag for _, tag in word_tag_pairs
+        if tag not in (".", ",", ":", "``", "''", "-LRB-", "-RRB-")
+    ))
+
+    # Write one file per tag
+    for word, tag in word_tag_pairs:
+        tag_file = os.path.join(output_dir, f"{tag}.txt")
+        with open(tag_file, "a", encoding="utf-8") as f:
+            f.write(word + " ")
+
+    # Generate histogram and word cloud per tag
+    for tag in unique_tags:
+        tag_file = os.path.join(output_dir, f"{tag}.txt")
+        if not os.path.exists(tag_file):
+            continue
+        try:
+            histogram(tag_file, os.path.join(hist_dir, f"{tag}_hist"))
+            wordcloud(tag_file, os.path.join(wc_dir, f"{tag}_wordcloud"))
+        except Exception as e:
+            print(f"      ⚠ Could not generate visuals for tag '{tag}': {e}")
+
+    print(f"      ✓ POS analysis saved to {output_dir}")
